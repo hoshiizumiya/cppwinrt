@@ -805,7 +805,7 @@ $(XamlMetaDataProviderPch)
     <Target Name="CppWinRTMakeComponentProjection"
             Condition="'$(CppWinRTEnableComponentProjection)' == 'true'"
             DependsOnTargets="CppWinRTResolveReferences;GetCppWinRTMdMergeInputs;_CppWinRTMakeComponentProjectionDependencyCache;$(CppWinRTMakeComponentProjectionDependsOn)"
-            Inputs="$(MSBuildAllProjects);@(CppWinRTMdMergeInputs);@(CppWinRTStaticProjectWinMDReferences);@(CustomAdditionalComponentWinMDInputs)"
+            Inputs="$(MSBuildAllProjects);@(CppWinRTMdMergeInputs);@(CppWinRTStaticProjectWinMDReferences);@(CustomAdditionalComponentWinMDInputs);$(CppWinRTXamlModulesManifest)"
             Outputs="$(CppWinRTComponentProjectionResponseFile)">
         <PropertyGroup>
             <_PCH>@(ClCompile->Metadata('PrecompiledHeaderFile')->Distinct())</_PCH>
@@ -844,6 +844,7 @@ $(XamlMetaDataProviderPch)
         <PropertyGroup>
             <_CppwinrtParameters>$(CppWinRTCommandVerbosity) $(CppWinRTParameters) $(CppWinRTCommandModules) $(CppWinRTCommandModuleFilter) -overwrite -name $(RootNamespace) $(CppWinRTCommandPrecompiledHeader) $(CppWinRTCommandUsePrefixes) -comp &quot;$(GeneratedFilesDir)sources&quot;</_CppwinrtParameters>
             <_CppwinrtParameters Condition="'$(CppWinRTOptimized)'=='true'">$(_CppwinrtParameters) -opt</_CppwinrtParameters>
+            <_CppwinrtParameters Condition="'$(CppWinRTBuildModule)' == 'true' and Exists('$(CppWinRTXamlModulesManifest)')">$(_CppwinrtParameters) -xaml_modules &quot;$(CppWinRTXamlModulesManifest)&quot;</_CppwinrtParameters>
             <_CppwinrtParameters>$(_CppwinrtParameters) @(_CppwinrtCompInputs->'-in &quot;%(WinMDPath)&quot;', '&#x0d;&#x0a;')</_CppwinrtParameters>
             <_CppwinrtParameters>$(_CppwinrtParameters) @(_CppwinrtCompRefs->'-ref &quot;%(WinMDPath)&quot;', '&#x0d;&#x0a;')</_CppwinrtParameters>
             <_CppwinrtParameters>$(_CppwinrtParameters) -out &quot;$(GeneratedFilesDir).&quot;</_CppwinrtParameters>
@@ -913,10 +914,31 @@ $(XamlMetaDataProviderPch)
             DependsOnTargets="CppWinRTMakeProjections"
             BeforeTargets="FixupCLCompileOptions">
         <ItemGroup>
+            <ClCompile Include="$(GeneratedFilesDir)module.g.cpp" Exclude="@(ClCompile)" Condition="Exists('$(GeneratedFilesDir)module.g.cpp')">
+                <PrecompiledHeader>NotUsing</PrecompiledHeader>
+            </ClCompile>
             <ClCompile Include="$(GeneratedFilesDir)winrt\*.ixx">
                 <CompileAs>CompileAsCppModule</CompileAs>
                 <ModulesSupported>true</ModulesSupported>
                 <PrecompiledHeader>NotUsing</PrecompiledHeader>
+            </ClCompile>
+        </ItemGroup>
+        <ReadLinesFromFile File="$(GeneratedFilesDir)module.components.list" Condition="Exists('$(GeneratedFilesDir)module.components.list')">
+            <Output TaskParameter="Lines" ItemName="_CppWinRTComponentSources" />
+        </ReadLinesFromFile>
+        <ItemGroup>
+            <_CppWinRTComponentSources>
+                <!-- The relative path distinguishes equally named classes across namespaces. -->
+                <OutputStem>$(IntDir)$([System.String]::Copy('%(_CppWinRTComponentSources.Identity)').Replace('/', '.').Replace('\', '.'))</OutputStem>
+            </_CppWinRTComponentSources>
+            <ClCompile Include="@(_CppWinRTComponentSources->'$(GeneratedFilesDir)%(Identity)')" Exclude="@(ClCompile)">
+                <CompileAs>CompileAsCppModule</CompileAs>
+                <ModulesSupported>true</ModulesSupported>
+                <PrecompiledHeader>NotUsing</PrecompiledHeader>
+                <ModuleOutputFile>%(_CppWinRTComponentSources.OutputStem).ifc</ModuleOutputFile>
+                <ObjectFileName>%(_CppWinRTComponentSources.OutputStem).obj</ObjectFileName>
+                <ModuleDependenciesFile>%(_CppWinRTComponentSources.OutputStem).module.json</ModuleDependenciesFile>
+                <SourceDependenciesFile>%(_CppWinRTComponentSources.OutputStem).source.json</SourceDependenciesFile>
             </ClCompile>
         </ItemGroup>
     </Target>

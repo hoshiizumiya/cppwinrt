@@ -69,6 +69,39 @@ namespace cppwinrt
         }
     }
 
+    static std::string get_xaml_component_module(TypeDef const& type)
+    {
+        return "winrt." + std::string{ type.TypeNamespace() } + ".implementation." + std::string{ type.TypeName() };
+    }
+
+    enum class component_producer_mode
+    {
+        header,
+        partition,
+        xaml_partition,
+    };
+
+    static component_producer_mode get_component_producer_mode(TypeDef const& type)
+    {
+        if (!settings.modules || settings.xaml_modules.empty())
+        {
+            return component_producer_mode::header;
+        }
+        auto const module = get_xaml_component_module(type);
+        if (settings.xaml_modules.count(module + ":Producer") == 0)
+        {
+            return component_producer_mode::header;
+        }
+        return settings.xaml_modules.count(module + ":Xaml") != 0
+            ? component_producer_mode::xaml_partition
+            : component_producer_mode::partition;
+    }
+
+    static bool has_component_producer_partition(TypeDef const& type)
+    {
+        return get_component_producer_mode(type) != component_producer_mode::header;
+    }
+
     static void write_component_include(writer& w, TypeDef const& type)
     {
         if (!has_factory_members(w, type) || is_always_disabled(type))
@@ -76,7 +109,7 @@ namespace cppwinrt
             return;
         }
 
-        if (settings.component_opt)
+        if (settings.component_opt || has_component_producer_partition(type))
         {
             auto format = R"(void* winrt_make_%();
 )";
@@ -103,7 +136,7 @@ namespace cppwinrt
         auto type_namespace = type.TypeNamespace();
         auto impl_name = get_impl_name(type_namespace, type_name);
 
-        if (settings.component_opt)
+        if (settings.component_opt || has_component_producer_partition(type))
         {
             auto format = R"(
     if (requal(name, L"%.%"))
@@ -738,16 +771,17 @@ catch (...) { return winrt::to_hresult(); }
         w.write(format, base_type.TypeName(), base_type);
     }
 
-    static void write_component_g_h(writer& w, TypeDef const& type)
+    static void write_component_g_h(writer& w, TypeDef const& type, component_producer_mode mode = component_producer_mode::header)
     {
         auto type_name = type.TypeName();
         auto type_namespace = type.TypeNamespace();
         auto factories = get_factories(w, type);
         bool const non_static = !empty(type.InterfaceImpl());
+        auto const export_prefix = mode == component_producer_mode::header ? "" : "export ";
 
         if (non_static)
         {
-            auto format = R"(namespace winrt::@::implementation
+            auto format = R"(%namespace winrt::@::implementation
 {
     template <typename D%, typename... I>
     struct WINRT_IMPL_EMPTY_BASES %_base : implements<D, @::%%%, %I...>%%%%
@@ -843,6 +877,7 @@ catch (...) { return winrt::to_hresult(); }
             }
 
             w.write(format,
+                export_prefix,
                 type_namespace,
                 base_type_parameter,
                 type_name,
@@ -871,7 +906,7 @@ catch (...) { return winrt::to_hresult(); }
 
         if (has_factory_members(w, type))
         {
-            auto format = R"(namespace winrt::@::factory_implementation
+            auto format = R"(%namespace winrt::@::factory_implementation
 {
     template <typename D, typename T, typename... I>
     struct WINRT_IMPL_EMPTY_BASES %T : implements<D, winrt::Windows::Foundation::IActivationFactory%, I...>
@@ -887,6 +922,7 @@ catch (...) { return winrt::to_hresult(); }
 )";
 
             w.write(format,
+                export_prefix,
                 type_namespace,
                 type_name,
                 bind<write_component_factory_interfaces>(factories),
@@ -897,7 +933,17 @@ catch (...) { return winrt::to_hresult(); }
                 bind<write_component_forwarders>(factories));
         }
 
-        if (non_static)
+        if (non_static && mode == component_producer_mode::partition)
+        {
+            w.write(R"(
+export namespace winrt::@::implementation
+{
+    template <typename D, typename... I>
+    using %T = %_base<D, I...>;
+}
+)", type_namespace, type_name, type_name);
+        }
+        else if (non_static && mode == component_producer_mode::header)
         {
             auto format = R"(
 #if defined(WINRT_FORCE_INCLUDE_%_XAML_G_H) || __has_include("%.xaml.g.h")

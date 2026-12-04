@@ -21,6 +21,7 @@ namespace cppwinrt
         bool component_overwrite{};
         std::string component_lib;
         bool component_opt{};
+        std::set<std::string> xaml_modules;
         bool component_ignore_velocity{};
 
         std::set<std::string> include;

@@ -265,6 +265,11 @@ namespace cppwinrt
         w.save_header();
     }
 
+    static std::string get_xaml_producer_filename(TypeDef const& type)
+    {
+        return get_generated_component_filename(type) + ".g.ixx";
+    }
+
     static void write_module_g_cpp(std::vector<TypeDef> const& classes)
     {
         writer w;
@@ -294,34 +299,88 @@ namespace cppwinrt
 
         write_module_g_cpp(w, classes);
         w.flush_to_file(settings.output_folder + "module.g.cpp");
+
+        // Retire the first producer layout when reusing an existing generated directory.
+        auto obsolete_producer_directory = settings.output_folder + "winrt/components/";
+        if (exists(obsolete_producer_directory))
+        {
+            for (auto&& type : classes)
+            {
+                remove(obsolete_producer_directory + get_xaml_component_module(type) + "-Producer.g.ixx");
+            }
+        }
+
+        if (settings.modules)
+        {
+            writer components;
+            for (auto&& type : classes)
+            {
+                if (has_component_producer_partition(type))
+                {
+                    components.write("%\n", get_xaml_producer_filename(type));
+                    components.write("%.g.cpp\n", get_generated_component_filename(type));
+                }
+            }
+            components.flush_to_file(settings.output_folder + "module.components.list");
+        }
     }
 
     static void write_component_g_h(TypeDef const& type)
     {
+        auto const mode = get_component_producer_mode(type);
+        bool const producer_partition = mode != component_producer_mode::header;
         writer w;
         w.add_depends(type);
-        write_component_g_h(w, type);
+        write_component_g_h(w, type, mode);
 
         w.swap();
         write_preamble(w);
-        write_include_guard(w);
-
+        if (producer_partition)
         {
-            auto wrap = wrap_ifdef(w, "WINRT_IMPORT_MODULE");
+            w.write("module;\n");
             w.write_root_include("base_macros");
+            w.write("\nexport module %:Producer;\n\nimport std;\nimport winrt_base;\n", get_xaml_component_module(type));
+        }
+        else
+        {
+            write_include_guard(w);
+            if (settings.modules)
+            {
+                w.write_root_include("base_macros");
+            }
+        }
+
+        if (settings.modules)
+        {
             for (auto&& depends : w.depends)
             {
                 w.write("import winrt.%;\n", depends.first);
             }
-            w.write("#else // WINRT_IMPORT_MODULE\n");
-
+        }
+        else
+        {
             for (auto&& depends : w.depends)
             {
                 w.write_depends(depends.first);
             }
         }
 
-        auto filename = settings.output_folder + get_generated_component_filename(type) + ".g.h";
+        auto header = settings.output_folder + get_generated_component_filename(type) + ".g.h";
+        auto producer = settings.output_folder + get_xaml_producer_filename(type);
+        if (producer_partition)
+        {
+            if (mode == component_producer_mode::xaml_partition)
+            {
+                w.write("export import :Xaml;\n");
+            }
+            w.write("\n");
+            remove(header);
+        }
+        else
+        {
+            remove(producer);
+        }
+        auto const& filename = producer_partition ? producer : header;
         path folder = filename;
         folder.remove_filename();
         create_directories(folder);
@@ -330,14 +389,31 @@ namespace cppwinrt
 
     static void write_component_g_cpp(TypeDef const& type)
     {
-        if (!settings.component_opt)
+        bool const producer_partition = has_component_producer_partition(type);
+        if (!settings.component_opt && !producer_partition)
         {
             return;
         }
 
         writer w;
         write_preamble(w);
-        write_component_g_cpp(w, type);
+        if (producer_partition)
+        {
+            auto ns = type.TypeNamespace();
+            auto name = type.TypeName();
+            w.write("module;\n");
+            w.write_root_include("base_macros");
+            w.write("\nexport module winrt.%.factory_implementation.%;\n", ns, name);
+            w.write("import winrt_base;\nimport winrt.%;\nimport %;\n\n", ns, get_xaml_component_module(type));
+            // The activation entry and projected members retain their existing global-module ABI.
+            w.write("export extern \"C++\"\n{\n");
+            write_component_g_cpp(w, type);
+            w.write("}\n");
+        }
+        else
+        {
+            write_component_g_cpp(w, type);
+        }
 
         auto filename = settings.output_folder + get_generated_component_filename(type) + ".g.cpp";
         path folder = filename;
@@ -391,7 +467,7 @@ namespace cppwinrt
             dep_scanner.add_depends(type);
             write_component_g_h(dep_scanner, type);
 
-            w.write("\n#define WINRT_IMPORT_MODULE\n");
+            w.write("\n");
             for (auto&& depends : dep_scanner.depends)
             {
                 w.write("import winrt.%;\n", depends.first);

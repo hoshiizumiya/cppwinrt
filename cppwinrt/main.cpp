@@ -1,5 +1,6 @@
 #include "pch.h"
 #include <ctime>
+#include <fstream>
 #include <mutex>
 #include "strings.h"
 #include "settings.h"
@@ -41,6 +42,7 @@ namespace cppwinrt
         { "ignore_velocity", 0, 0 }, // Ignore feature staging metadata and always include implementations
         { "synchronous", 0, 0 }, // Instructs cppwinrt to run on a single thread to avoid file system issues in batch builds
         { "modules", 0, 0, {}, "Generate per-namespace C++20 module interface units (.ixx)" },
+        { "xaml_modules", 0, 1, "<path>", "XamlC module manifest for producer partitions and activation factories" },
         { "module_include", 0, option::no_max, "<prefix>", "Filter which namespaces are included in module .ixx generation" },
         { "module_exclude", 0, option::no_max, "<prefix>", "Filter which namespaces are excluded from module .ixx generation" },
     };
@@ -90,6 +92,26 @@ R"(  local               Local ^%WinDir^%\System32\WinMetadata folder
         settings.verbose = args.exists("verbose");
         settings.fastabi = args.exists("fastabi");
         settings.modules = args.exists("modules");
+        if (settings.modules && args.exists("xaml_modules"))
+        {
+            std::ifstream manifest{ args.value("xaml_modules") };
+            if (!manifest)
+            {
+                throw_invalid("Cannot read XAML module manifest");
+            }
+            for (std::string name; std::getline(manifest, name);)
+            {
+                if (name.compare(0, 3, "\xEF\xBB\xBF") == 0)
+                {
+                    name.erase(0, 3);
+                }
+                if (!name.empty() && name.back() == '\r')
+                {
+                    name.pop_back();
+                }
+                settings.xaml_modules.insert(std::move(name));
+            }
+        }
 
         settings.input = args.files("input", database::is_database);
         settings.reference = args.files("reference", database::is_database);
@@ -517,8 +539,11 @@ R"(  local               Local ^%WinDir^%\System32\WinMetadata folder
                     {
                         write_component_g_h(type);
                         write_component_g_cpp(type);
-                        write_component_h(type);
-                        write_component_cpp(type);
+                        if (!has_component_producer_partition(type))
+                        {
+                            write_component_h(type);
+                            write_component_cpp(type);
+                        }
                     }
                 }
             }
